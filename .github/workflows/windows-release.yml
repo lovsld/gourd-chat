@@ -1,0 +1,106 @@
+# Windows 正式发行构建：v* 标签触发（或手动）。
+# 产出：NSIS 安装包（有证书则 Authenticode 签名，否则明确标注未签名）、SHA256、版本信息、发布说明。
+# 本工作流【不】自动创建 GitHub Release——发布动作由维护者确认后手动执行（任务安全原则）。
+name: Windows Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-build:
+    name: Windows x64 发行构建
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: 安装前端依赖
+        run: pnpm install --frozen-lockfile
+      - name: 构建 NSIS 安装包（烧入官方服务器地址）
+        run: pnpm tauri build --bundles nsis
+        env:
+          GOURDCHAT_SERVER: https://ai.gourd.me
+
+      # 有正式证书时签名；没有证书时明确标注，绝不伪造签名。
+      # 需要的仓库 secrets：WINDOWS_SIGNING_CERT_B64（pfx base64）、WINDOWS_SIGNING_CERT_PASSWORD。
+      - name: Authenticode 签名（配置了证书时）
+        if: env.HAS_SIGN_CERT == 'true'
+        shell: pwsh
+        env:
+          HAS_SIGN_CERT: ${{ secrets.WINDOWS_SIGNING_CERT_B64 != '' && 'true' || 'false' }}
+          CERT_B64: ${{ secrets.WINDOWS_SIGNING_CERT_B64 }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
+        run: |
+          $cert = Join-Path $env:RUNNER_TEMP "signing.pfx"
+          [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:CERT_B64))
+          Get-ChildItem "src-tauri/target/release/bundle/nsis" -Filter *.exe | ForEach-Object {
+            signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $cert /p $env:CERT_PASSWORD $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signtool 失败：$($_.Name)" }
+          }
+          Remove-Item $cert
+      - name: 未签名标注（没有证书时）
+        if: env.HAS_SIGN_CERT != 'true'
+        shell: pwsh
+        env:
+          HAS_SIGN_CERT: ${{ secrets.WINDOWS_SIGNING_CERT_B64 != '' && 'true' || 'false' }}
+        run: |
+          echo "::warning::未配置代码签名证书（secrets.WINDOWS_SIGNING_CERT_B64），本产物为未签名构建，不得作为正式发行包发布。"
+          "UNSIGNED" | Out-File -FilePath signing-status.txt -Encoding utf8
+
+      - name: 生成 SHA256 与发布说明
+        shell: pwsh
+        env:
+          HAS_SIGN_CERT: ${{ secrets.WINDOWS_SIGNING_CERT_B64 != '' && 'true' || 'false' }}
+        run: |
+          $version = node -p "require('./src-tauri/tauri.conf.json').version"
+          $tag = "${{ github.ref_name }}"
+          if ($tag -eq "") { $tag = "v$version-manual" }
+          $signed = if ($env:HAS_SIGN_CERT -eq 'true') { "已 Authenticode 签名" } else { "未签名（无正式证书）——不得作为正式发行包分发" }
+          $files = Get-ChildItem "src-tauri/target/release/bundle/nsis" -File
+          $hashes = $files | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.Name }
+          $hashes | Out-File -FilePath SHA256SUMS.txt -Encoding utf8
+          @"
+          # 葫芦娃（GourdChat）Windows x64 $tag
+
+          - 版本：$version
+          - 构建：commit ${{ github.sha }}，$(Get-Date -Format 'yyyy-MM-dd HH:mm') UTC
+          - 签名状态：$signed
+          - 安装包：$($files.Name -join ', ')
+
+          ## SHA256
+          ```
+          $($hashes -join "`n")
+          ```
+
+          ## 校验
+          Windows：`certutil -hashfile <安装包> SHA256`；macOS/Linux：`shasum -a 256 <安装包>`。
+
+          > 发布说明由 CI 生成；GitHub Release 由维护者手动创建并上传本工作流产物。
+          "@ | Out-File -FilePath RELEASE_NOTES.md -Encoding utf8
+          Get-Content RELEASE_NOTES.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gourdchat-windows-${{ github.ref_name }}
+          path: |
+            src-tauri/target/release/bundle/nsis/*
+            SHA256SUMS.txt
+            RELEASE_NOTES.md
+            signing-status.txt
+          if-no-files-found: error
+          overwrite: false

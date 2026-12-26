@@ -84,8 +84,14 @@
 |---|---|
 | `pnpm build`（tsc + vite） | 通过（chunk>500kB 警告维持既有，见基线报告） |
 | `cargo test --lib` | **35 passed / 0 failed / 6 ignored**（新增 log scrub ×2） |
-| `rustfmt --check --max-width=120`（全部改动文件） | 0 diffs（仓库风格；无 rustfmt.toml，勿跑默认宽度 cargo fmt） |
 | `cargo check --lib` | 无错误无警告 |
+
+**更正（格式检查）**：本节初版曾声称"rustfmt --max-width=120 全部改动文件 0 diffs"——该验证无效：
+稳定版 rustfmt **不支持 `--max-width` 命令行参数**（报 "Unrecognized option"，被脚本的 2>/dev/null 与 grep 掩盖）。
+用唯一可靠方式（`--config-path` 配置文件）实测：仓库既有代码在 100/110/120/130 列下分别有 437/370/302/263 处
+diff hunk，`use_small_heuristics="Off"` 亦无法归一（120 列仍 287 处）——**仓库从未按 rustfmt 归一化**。
+决策：不做全仓库重排（任务原则"不因代码风格偏好而无意义重写"）；本任务新代码保持仓库既有手写风格；
+CI 不设 cargo fmt 门禁（原因与后续选项见 WINDOWS_RELEASE_REPORT §2）。
 
 ## 10. 本任务文件清单
 
