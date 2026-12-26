@@ -56,7 +56,9 @@
 - 上传 artifact `gourdchat-windows-<tag>`。**不自动创建 GitHub Release**（发布动作留给维护者，任务安全原则）。
 - 证书接入步骤详见 `docs/发行签名需求.md`。
 
-两文件均通过 YAML 解析验证。**未在 GitHub 上实跑**——推送远程需用户授权（任务原则），实跑结果待推送后首个 CI 确认。
+两文件均通过 YAML 解析验证。**已实跑通过（2026-12-26，用户授权推送后）**：master 推送至 `git@github.com:lovsld/gourd-chat.git`（e51d97a），CI run [51976430143](https://github.com/lovsld/gourd-chat/actions/runs/51976430143) 三个 job 全部 success——前端构建与类型检查 ✓、Rust 编译/测试 ✓、**Tauri Windows NSIS 构建 ✓**，产出未签名 artifact `gourdchat-windows-unsigned-e51d97a…`（8,073,201 字节，含 NSIS 安装包）。artifact 下载需 GitHub 登录（公开仓库的 Actions 产物同样要求认证）。
+
+**VMPal Windows 11 虚拟机验收通道现状（2026-12-27 探测）**：VM 为 Windows 11 **ARM64**（25H2 build 26200.6584，4GB/2CPU，SecureBoot+TPM）；宿主可达性探测全部失败——192.168.128.2 ping 100% 丢包、22/445/3389/5985 等端口全闭、mDNS 无 guest 服务；桌面自动化工具（diehao-desktop MCP）报"未检测到可用显示器"（需用户授予屏幕录制/辅助功能权限）。可用路径：①用户授权 GUI 自动化后由我操作 VMPal 窗口；②用户在 VMPal 开启远程登录（当前 `enablesRemoteLogin: false`）；③用户手动下载 artifact 拖入 VM（`dragAndDropEnabled: true`）或经 VM 可读的 Agent 共享目录投放。**注意**：x64 安装包在 ARM VM 上经 Prism 模拟运行，可作流程冒烟验收，正式发行验收仍建议 x64 真机。
 
 ## 3. Windows 签名（被外部条件阻塞）
 
@@ -101,8 +103,8 @@
 
 | 标准 | 状态 |
 |---|---|
-| Windows x64 NSIS 安装包成功构建 | **部分完成**：配置完成且 schema 实测验证、打包管线本机跑通；NSIS 实体构建待 Windows CI（未推送） |
-| Windows CI 正常 | **配置完成**（ci.yml + windows-release.yml，YAML 验证）；**未实跑**（待推送授权） |
+| Windows x64 NSIS 安装包成功构建 | **CI 实跑通过**：windows-latest 构建 success，未签名 artifact 已生成（8MB，需登录下载）；本机 macOS 侧 schema/打包管线亦验证 |
+| Windows CI 正常 | **已验证**：run 51976430143 三 job 全 success（推送至用户仓库 lovsld/gourd-chat 后真实执行） |
 | 安装和卸载经过实际验证 | **未完成（被阻塞）**：无 Windows 真机；§5 清单与复现路径已备好 |
 | 正式代码签名状态明确 | **已明确**：无证书 → 阻塞发行；需求文档 + 守护式签名配置 + 未签名如实标注 |
 | Windows 主要用户流程经过实际测试 | **未完成（被阻塞）**：同上；macOS 侧完整构建跑通作为管线佐证 |
