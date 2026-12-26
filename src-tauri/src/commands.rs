@@ -34,6 +34,7 @@ pub fn server_get(app: AppHandle) -> Option<String> {
 #[tauri::command]
 pub async fn server_set(app: AppHandle, state: State<'_, AppState>, url: String) -> AppResult<String> {
     let origin = config::set_server(&app, &url)?;
+    crate::log_info!("服务器地址已设置：{origin}");
     let mut guard = state.auth.session.lock().await;
     if guard.as_ref().is_some_and(|s| s.origin != origin) {
         *guard = None;
@@ -84,6 +85,10 @@ pub async fn auth_browser_login(app: AppHandle, state: State<'_, AppState>) -> A
         cancel_rx,
     )
     .await;
+    match &result {
+        Ok(user) => crate::log_info!("浏览器登录成功：user_id={}", user.id),
+        Err(e) => crate::log_warn!("浏览器登录未成功：{e}"),
+    }
     {
         let mut pending = state.pending_login.lock().unwrap();
         if pending.as_ref().is_some_and(|p| p.url == own_url) {
@@ -128,6 +133,7 @@ pub async fn auth_restore(app: AppHandle, state: State<'_, AppState>) -> AppResu
 #[tauri::command]
 pub async fn auth_logout(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
     let origin = config::require_server(&app)?;
+    crate::log_info!("用户登出");
     session::logout(&state.client, &state.auth, &origin).await
 }
 
@@ -141,6 +147,34 @@ pub async fn user_self(state: State<'_, AppState>) -> AppResult<User> {
 pub async fn relay_prepare(app: AppHandle, state: State<'_, AppState>) -> AppResult<String> {
     let device_id = config::device_id(&app)?;
     Ok(relay::token::prepare(&state.client, &state.auth, &device_id).await?.name)
+}
+
+/// 重置本机令牌：清掉本地 sk- 副本，下次使用时从服务端重新准备（设置页）
+#[tauri::command]
+pub async fn relay_reset(state: State<'_, AppState>) -> AppResult<()> {
+    crate::log_info!("用户重置本机令牌");
+    relay::token::invalidate(&state.auth).await
+}
+
+/// 应用信息：版本号和本机设备名（设置页"关于"与"设备"用）
+#[derive(Serialize)]
+pub struct AppInfo {
+    version: String,
+    device_name: String,
+}
+
+#[tauri::command]
+pub fn app_info(app: AppHandle) -> AppInfo {
+    AppInfo { version: app.package_info().version.to_string(), device_name: login::device_name() }
+}
+
+/// 打开日志目录：用户可以在里面复制诊断日志（设置页"导出日志"）
+#[tauri::command]
+pub fn open_log_dir(app: AppHandle) -> AppResult<()> {
+    let dir = crate::log::log_dir().ok_or_else(|| AppError::Internal("日志目录尚未就绪".into()))?;
+    app.opener()
+        .open_path(dir.to_string_lossy().as_ref(), None::<&str>)
+        .map_err(|e| AppError::Internal(format!("无法打开日志目录：{e}")))
 }
 
 /// 模型列表。`refresh=false` 时返回本地缓存（可能为空），`true` 时从服务器拉取并更新缓存。

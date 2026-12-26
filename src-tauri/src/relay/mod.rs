@@ -25,6 +25,7 @@ pub async fn refresh_models(client: &Client, auth: &AuthState, db: &Db, device_i
         match models::fetch(client, &origin, &key.key).await {
             Err(AppError::TokenInvalid(_)) if !retried => {
                 retried = true;
+                crate::log_warn!("模型列表：设备令牌被拒绝，清除本地副本重新准备");
                 token::invalidate(auth).await?;
             }
             Err(AppError::TokenInvalid(_)) => {
@@ -58,6 +59,7 @@ pub async fn send_chat(
             match chat::stream(client, &origin, &key.key, model, effort, messages, cancel, emit).await {
                 Err(f) if f.kind == ErrorKind::TokenInvalid && !retried => {
                     retried = true;
+                    crate::log_warn!("聊天：设备令牌被拒绝，清除本地副本重新准备");
                     token::invalidate(auth).await?;
                 }
                 Err(f) if f.kind == ErrorKind::TokenInvalid => {
@@ -72,6 +74,7 @@ pub async fn send_chat(
     }
     .await;
     if let Err(f) = result {
+        crate::log_error!("聊天失败：{:?} {}", f.kind, f.message);
         emit(ChatEvent::Error { kind: f.kind, message: f.message });
     }
 }

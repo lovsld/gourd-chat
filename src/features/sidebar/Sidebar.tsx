@@ -1,10 +1,11 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { Check, LogOut, MessageSquarePlus, Pencil, RefreshCw, Search, Trash2, Wallet, X } from "lucide-react";
+import { Check, LogOut, MessageSquarePlus, Pencil, RefreshCw, Search, Settings, Trash2, Wallet, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { errorMessage, ipc, type Conversation } from "@/lib/ipc";
 import { formatQuota } from "@/lib/quota";
 import { cn } from "@/lib/utils";
+import { SettingsPage } from "@/features/settings/SettingsPage";
 import { useAuth } from "@/stores/auth";
 import { useChat } from "@/stores/chat";
 import { useConversations } from "@/stores/conversations";
@@ -158,16 +159,20 @@ function SearchBox() {
   );
 }
 
-/** 账号区：名字、余额、充值、登出（设计文档 10） */
+/** 账号区：名字、余额、充值、设置、登出（设计文档 10） */
 function Account() {
   const user = useAuth((s) => s.user);
   const status = useAuth((s) => s.status);
   const refreshUser = useAuth((s) => s.refreshUser);
   const [refreshing, setRefreshing] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   return (
     <div className="border-t border-border p-3">
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{user?.display_name || user?.username}</span>
+        <Button variant="ghost" size="icon" title="设置" aria-label="设置" onClick={() => setSettingsOpen(true)}>
+          <Settings />
+        </Button>
         <Button variant="ghost" size="icon" title="登出" aria-label="登出" onClick={() => void signOut()}>
           <LogOut />
         </Button>
@@ -197,6 +202,7 @@ function Account() {
           充值
         </Button>
       </div>
+      <SettingsPage open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
 }

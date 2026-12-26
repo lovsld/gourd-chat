@@ -57,6 +57,12 @@ export interface ModelInfo {
   owned_by: string;
 }
 
+/** 应用信息（设置页"关于"与"设备"） */
+export interface AppInfo {
+  version: string;
+  device_name: string;
+}
+
 export interface Conversation {
   id: string;
   title: string;
@@ -114,6 +120,12 @@ export const ipc = {
   userSelf: () => invoke<User>("user_self"),
   /** 准备本机令牌，返回令牌名 */
   relayPrepare: () => invoke<string>("relay_prepare"),
+  /** 重置本机令牌：清掉本地 sk- 副本，下次使用时重新准备 */
+  relayReset: () => invoke<void>("relay_reset"),
+  /** 版本号和本机设备名 */
+  appInfo: () => invoke<AppInfo>("app_info"),
+  /** 打开日志目录（诊断日志） */
+  openLogDir: () => invoke<void>("open_log_dir"),
   /** refresh=false 读本地缓存，true 从服务器拉取 */
   modelsList: (refresh: boolean) => invoke<ModelInfo[]>("models_list", { refresh }),
   openWeb: (path: string) => invoke<void>("open_web", { path }),

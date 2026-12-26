@@ -40,6 +40,7 @@ pub async fn establish(
 /// 清掉内存和钥匙串里的登录态。会话已被服务端判定失效（吊销、重放、封禁），
 /// 设备不再受信：设备 sk- 令牌一并清出钥匙串，重新登录时会从服务端重新准备。
 async fn drop_session(state: &AuthState, origin: &str) -> AppResult<()> {
+    crate::log_warn!("会话已失效，清除本地凭据");
     let user_id = {
         let mut guard = state.session.lock().await;
         let user_id = guard.as_ref().map(|s| s.user_id);
@@ -65,10 +66,12 @@ async fn refresh_with(client: &Client, state: &AuthState, origin: &str, stored: 
     match resp.status {
         // 令牌失效、会话被吊销、刷新令牌被重复使用：都只能重新登录
         StatusCode::UNAUTHORIZED | StatusCode::CONFLICT => {
+            crate::log_warn!("刷新被拒绝（HTTP {}），需要重新登录", resp.status.as_u16());
             drop_session(state, origin).await?;
             return Err(AppError::unauthenticated());
         }
         StatusCode::FORBIDDEN if code == "AUTH_ORIGIN_FORBIDDEN" => {
+            crate::log_warn!("刷新被拒绝：请求来源未被服务器信任");
             return Err(AppError::Api("服务器拒绝了本机的请求来源，请联系管理员".into()));
         }
         _ => {}
@@ -82,12 +85,22 @@ async fn refresh_with(client: &Client, state: &AuthState, origin: &str, stored: 
 pub async fn restore(client: &Client, state: &AuthState, origin: &str) -> AppResult<Option<User>> {
     let _guard = state.refresh_lock.lock().await;
     let Some(stored) = secrets::load_session(origin)? else {
+        crate::log_info!("启动恢复：本机没有已保存的登录");
         return Ok(None);
     };
     match refresh_with(client, state, origin, &stored).await {
-        Ok(user) => Ok(Some(user)),
-        Err(AppError::Unauthenticated(_)) => Ok(None),
-        Err(e) => Err(e),
+        Ok(user) => {
+            crate::log_info!("启动恢复成功：user_id={}", user.id);
+            Ok(Some(user))
+        }
+        Err(AppError::Unauthenticated(_)) => {
+            crate::log_warn!("启动恢复：已保存的会话已失效");
+            Ok(None)
+        }
+        Err(e) => {
+            crate::log_warn!("启动恢复失败，保留本地登录态：{e}");
+            Err(e)
+        }
     }
 }
 

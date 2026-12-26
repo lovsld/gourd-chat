@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowUp, Loader2, Square, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/ipc";
+import { loadEnterToSend } from "@/lib/prefs";
 import { useChat } from "@/stores/chat";
 import { useModels } from "@/stores/models";
 import { EffortPicker } from "./EffortPicker";
@@ -60,7 +61,7 @@ function MessageList() {
     );
   }
   if (messages.length === 0) {
-    return <div className="flex flex-1 items-center justify-center text-muted-foreground">有什么可以帮你？</div>;
+    return <EmptyHint />;
   }
   return (
     <div
@@ -88,6 +89,47 @@ function MessageList() {
       </div>
     </div>
   );
+}
+
+/** 空状态引导（任务文档 Task 04 §2）：区分加载中、失败、无可用模型和就绪 */
+function EmptyHint() {
+  const ids = useModels((s) => s.ids);
+  const loading = useModels((s) => s.loading);
+  const error = useModels((s) => s.error);
+  const groupUnavailable = useModels((s) => s.groupUnavailable);
+  const refresh = useModels((s) => s.refresh);
+  if (loading && ids.length === 0) {
+    return (
+      <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" />
+        正在加载模型…
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
+        <span className="text-destructive">{error}</span>
+        {!groupUnavailable && (
+          <Button size="sm" variant="outline" onClick={() => void refresh().catch(() => {})}>
+            重试
+          </Button>
+        )}
+      </div>
+    );
+  }
+  if (ids.length === 0) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
+        <span>账号下还没有可用的模型</span>
+        <span className="text-xs">请在网页端检查账号分组与渠道权限，或联系管理员；确认开通后点下面重试</span>
+        <Button size="sm" variant="outline" onClick={() => void refresh().catch(() => {})}>
+          刷新模型
+        </Button>
+      </div>
+    );
+  }
+  return <div className="flex flex-1 items-center justify-center text-muted-foreground">有什么可以帮你？</div>;
 }
 
 function Composer() {
@@ -124,11 +166,14 @@ function Composer() {
     });
   }
 
+  const enterSends = loadEnterToSend();
   const placeholder = !selected
     ? "请先选择模型"
     : busyElsewhere
       ? "另一个对话正在生成，完成后才能发送"
-      : "输入消息，Enter 发送，Shift+Enter 换行";
+      : enterSends
+        ? "输入消息，Enter 发送，Shift+Enter 换行"
+        : "输入消息，Ctrl/Cmd+Enter 发送，Enter 换行";
 
   return (
     <div className="mx-auto w-full max-w-3xl px-6 pb-5">
@@ -148,8 +193,13 @@ function Composer() {
           onCompositionStart={() => (composing.current = true)}
           onCompositionEnd={() => (composing.current = false)}
           onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            if (loadEnterToSend()) {
+              if (e.shiftKey) return; // Shift+Enter 换行
+            } else if (!(e.ctrlKey || e.metaKey)) {
+              return; // 关闭 Enter 发送时：Enter 换行，Ctrl/Cmd+Enter 发送
+            }
             // 输入法组字时的回车用来上屏，不发送（keyCode 229 兼容部分 WebView）
-            if (e.key !== "Enter" || e.shiftKey) return;
             if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
             e.preventDefault();
             submit();

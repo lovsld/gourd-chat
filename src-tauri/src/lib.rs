@@ -4,6 +4,7 @@ mod config;
 mod db;
 mod error;
 mod http;
+mod log;
 mod relay;
 mod secrets;
 
@@ -19,6 +20,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::new().build())
         .setup(|app| {
+            log::init(app);
             let path = app.path().app_data_dir()?.join("gourdchat.db");
             let db = db::Db::open(&path)?;
             app.manage(AppState {
@@ -41,6 +43,9 @@ pub fn run() {
             commands::auth_logout,
             commands::user_self,
             commands::relay_prepare,
+            commands::relay_reset,
+            commands::app_info,
+            commands::open_log_dir,
             commands::models_list,
             commands::open_web,
             commands::open_external,

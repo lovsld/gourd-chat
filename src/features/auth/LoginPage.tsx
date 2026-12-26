@@ -62,6 +62,7 @@ export function LoginPage() {
         <div className="mb-8 flex flex-col items-center gap-3 text-center">
           <img src={logo} alt="" className="size-16" />
           <h1 className="text-xl font-semibold">{status?.system_name || "葫芦娃"}</h1>
+          <p className="text-sm text-muted-foreground">登录即可开始 AI 对话</p>
         </div>
 
         {showServerForm ? (
