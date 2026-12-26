@@ -144,10 +144,10 @@ TanStack Router 路由 `/desktop/authorize`（`web/src/routes/desktop/authorize.
 |---|---|---|---|
 | 前端依赖安装 | `pnpm install --frozen-lockfile` | **通过** | lockfile 一致 |
 | 前端构建（含 tsc 类型检查） | `pnpm build`（= `tsc && vite build`） | **通过** | ✓ built in 521ms；警告：主 chunk >500kB（性能优化项，非阻塞） |
-| 服务端桌面授权单测 | `go test ./controller/ -run Desktop -count=1 -v`（go1.27.5） | **SQLite 子测试全部通过**；MySQL/PG 子测试 SKIP（未设 DSN，按设计跳过） | 5 个测试函数：redirect URI 规则表、一次性兑换+重放拒绝、PKCE/redirect 不匹配烧码、过期+auth_version 提升拒绝、非法请求+PAT/匿名拒绝。注意：fixture 未建 audit_logs 表，登录审计写入报 "no such table"（非致命，仅日志噪音） |
-| 客户端 Rust 单测 | `cargo test --lib`（cargo 1.100.1） | **被外部条件阻塞** | 编译 aws-lc-sys 时磁盘 ENOSPC（本机数据卷 100% 满，仅剩百余 MiB；已清理 Homebrew 缓存 1.4GB+残缺 target 636MB 后仍不足以完成 Tauri 全量 debug 构建）。**不视为通过**。恢复磁盘后复跑 |
+| 服务端桌面授权单测 | `go test ./controller/ -run Desktop -count=1 -v`（go1.27.5） | **SQLite 子测试全部通过**；MySQL/PG 子测试 SKIP（未设 DSN，按设计跳过）→ **Task 02 期间已补 MySQL 8.0 + PostgreSQL 17 容器全矩阵实测，7 测试函数 × 3 数据库全 PASS**（见 SERVER_AUTH_REPORT.md §4） | 审计时 5 个测试函数：redirect URI 规则表、一次性兑换+重放拒绝、PKCE/redirect 不匹配烧码、过期+auth_version 提升拒绝、非法请求+PAT/匿名拒绝。fixture 缺 audit_logs 表的噪音已在 Task 02 修复 |
+| 客户端 Rust 单测 | `cargo test --lib`（cargo 1.100.1） | **通过：24 passed, 0 failed, 6 ignored** | 首次运行因磁盘 ENOSPC 编译失败（aws-lc-sys）；清理构建缓存并待磁盘空间恢复（~19Gi 可用）后复跑全量通过。6 个 ignored 为按设计 `#[ignore]` 的 E2E（需真实服务器凭据，未运行、不计为通过） |
 | 客户端/服务端 E2E | `cargo test e2e -- --ignored` | **未运行** | 全部 `#[ignore]`；需要 GOURDCHAT_E2E_SERVER/USER/PASS 指向真实补丁服务器与测试账号（外部条件），且依赖的 `.tools/scripts/e2e_m*.sh` 搭建脚本缺失；同时被 cargo 磁盘问题阻塞 |
-| 服务端 web 单测 | `bun run test`（desktop-authorize） | **未运行** | 本机无 bun；被磁盘阻塞拉取。可复现命令：`cd web && bun install && bun run test src/features/desktop-authorize` |
+| 服务端 web 单测 | `cd web && bun install && bun run test src/features/desktop-authorize`（vitest 5.0.4） | **通过：2 文件 20 测试全过**（Task 02 期间补跑） | 覆盖授权确认流程与请求参数解析/回调 URL 构造 |
 
 **未运行/被阻塞的测试一律不计为通过。**
 
@@ -212,8 +212,8 @@ TanStack Router 路由 `/desktop/authorize`（`web/src/routes/desktop/authorize.
 
 | 条件 | 阻塞内容 | 现状 |
 |---|---|---|
-| **磁盘空间**（数据卷 228Gi 已用 198Gi，剩余 <4Gi） | cargo 全量构建/测试、bun 安装、Docker 拉镜像 | 已清理本次构建缓存 ~2GB；**需要用户清理个人数据或外部卷**，否则客户端 Rust 测试持续阻塞 |
-| Docker（OrbStack 套接字 EOF） | MySQL/PG 真实数据库测试 | 守护进程无响应；OrbStack 应用显示 Running。不擅自重启（有用户运行中容器） |
+| **磁盘空间**（数据卷 228Gi 已用 198Gi） | cargo 全量构建/测试、bun 安装、Docker 拉镜像 | 审计期间曾 100% 满导致 cargo/go 构建失败；已清理本次构建缓存 ~2GB，会话中段起恢复至 ~19Gi 可用（非本会话操作释放，疑似 OrbStack 虚拟磁盘回收或用户清理）。**用户数据仍占 198Gi，建议自行清理以防复发**；本轮 cargo/bun/MySQL 均已在恢复后的空间内完成 |
+| Docker（OrbStack 套接字 EOF） | MySQL/PG 真实数据库测试 | **已恢复**（OrbStack 重启过容器，守护进程恢复响应）；已用 postgres:17 + mysql:8.0 容器完成三数据库实测（SERVER_AUTH_REPORT §4）。测试容器用后即停 |
 | 真实测试服务器账号（GOURDCHAT_E2E_*） | 客户端认证/中转 E2E | 需要用户提供测试环境账号；不得用生产账号 |
 | e2e 搭建脚本 | E2E 可复现性 | `.tools/scripts/e2e_m2_setup.sh`、`e2e_m3_setup.sh` 缺失，需重写或补交 |
 | Windows 真机/CI | Task 05 安装验收 | 当前开发机为 macOS；只能靠 GitHub Actions Windows runner + 用户自备真机验收 |
@@ -255,12 +255,12 @@ NSIS 配置（currentUser、webviewInstallMode、安装/卸载行为）+ `ci.yml
 
 | 风险 | 等级 | 说明 |
 |---|---|---|
-| 磁盘空间不足 | **高（立即）** | 阻塞客户端全部 Rust 验证与本地构建；需用户处理 |
+| 磁盘空间不足 | ~~高~~ → 低（已缓解） | 会话内曾致命（阻塞 cargo/go）；现恢复 ~19Gi。用户数据占用 198Gi 的根因未除，复发风险仍在，建议用户清理 |
 | S3 LICENSE/AGPL 合规 | **高（发行阻塞）** | 商业发行前必须法务定论；Task 05 前解决 |
 | S1 sk- 令牌生命周期 | 中 | 安全语义缺口，需产品决策（级联撤销 or 文档化） |
 | 签名证书缺失 | 中 | Task 05 明确阻塞项，未签名包不得伪装正式发行 |
 | E2E 不可复现（脚本缺失） | 中 | 认证回归无自动化保障 |
-| MySQL/PG 未实测 | 中 | 上游表结构+GORM 机制降低风险，但按仓库规范必须实测或如实标记阻塞 |
+| ~~MySQL/PG 未实测~~ | ~~中~~ → 已解决 | Task 02 已用真实 MySQL 8.0 + PostgreSQL 17 容器完成全矩阵实测（全 PASS） |
 | 服务端分支拓扑（desktop-auth vs gourd-brand vs main 三方分叉） | 中 | 合并策略需用户确认，避免发布线漂移 |
 | 大 chunk（>500kB） | 低 | 性能优化项 |
 | 文档过时（M5 进度/部署状态） | 低 | 随各 Task 报告更新 |
