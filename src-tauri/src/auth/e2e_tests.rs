@@ -1,6 +1,8 @@
 //! 对打了桌面端授权补丁的真实 new-api 的端到端测试，默认忽略。会读写系统钥匙串。
 //! 测试里用 HTTP 请求模拟浏览器：网页密码登录 → 授权页调用 authorize → 跳转到本机回调。
-//! 运行：GOURDCHAT_E2E_SERVER=http://127.0.0.1:3300 GOURDCHAT_E2E_USER=xxx GOURDCHAT_E2E_PASS=xxx \
+//! 本地环境：.tools/scripts/e2e_setup.sh start（构建 + 起本地 new-api + 播种账号和渠道），
+//! 或直接 .tools/scripts/e2e_setup.sh run。手动运行：
+//!       GOURDCHAT_E2E_SERVER=http://127.0.0.1:3300 GOURDCHAT_E2E_USER=xxx GOURDCHAT_E2E_PASS=xxx \
 //!       cargo test e2e -- --ignored --test-threads=1
 
 use std::sync::Arc;
@@ -209,7 +211,7 @@ async fn web_find_tokens(client: &Client, origin: &str, web_token: &str, name: &
     body["data"]["items"].as_array().cloned().unwrap_or_default().into_iter().filter(|t| t["name"] == name).collect()
 }
 
-/// M2：设备令牌准备和模型列表。需要先跑 .tools/scripts/e2e_m2_setup.sh（测试渠道；令牌跟随用户分组，测试账号的分组里要有这些渠道）。
+/// M2：设备令牌准备和模型列表。需要先跑 .tools/scripts/e2e_setup.sh start（测试渠道；令牌跟随用户分组，测试账号的分组里要有这些渠道）。
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn e2e_relay_token_and_models() {

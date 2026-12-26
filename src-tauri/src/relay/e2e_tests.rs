@@ -1,5 +1,5 @@
 //! M3 端到端测试：经过本地 new-api 的流式聊天，默认忽略。
-//! 先跑 .tools/scripts/e2e_m2_setup.sh 和 e2e_m3_setup.sh（测试渠道指向本测试启动的假上游 127.0.0.1:3399）。
+//! 先跑 .tools/scripts/e2e_setup.sh start（测试渠道指向本测试启动的假上游 127.0.0.1:3399）。
 
 use std::time::Duration;
 
