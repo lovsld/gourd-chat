@@ -80,4 +80,5 @@ src/
 
 ## 许可
 
-客户端仓库的 LICENSE 尚在确定中（服务端 new-api 为 AGPL-3.0，依赖许可清单待法务审查），正式发行前会补齐。
+本项目采用 [MIT License](LICENSE)（最宽松的开源协议，用户决策）。服务端 new-api 为 AGPL-3.0，
+与本客户端仅通过网络 API 通信、无代码链接关系；第三方 Rust/JS 依赖均为 MIT/Apache-2.0/BSD 类许可。

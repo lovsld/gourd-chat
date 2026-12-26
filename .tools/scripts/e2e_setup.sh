@@ -23,17 +23,22 @@
 # 注意：E2E 会读写本机真实钥匙串（service=gourdchat），测试自身负责清理。
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# 兼容性说明：环境变量默认值一律用 `if [ -z "${VAR:-}" ]` 形式，
+# 不使用 ${VAR:-"嵌套引号"} 语法（macOS 自带 bash 3.2 与其他 shell 解析不一致，
+# 曾在 set -u 下报 unbound variable）。脚本请用 bash 直接执行（shebang 已指定）。
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-NEWAPI_DIR="${NEWAPI_DIR:-"$REPO_ROOT/../new-api"}"
-PORT="${E2E_PORT:-3300}"
+
+if [ -z "${NEWAPI_DIR:-}" ]; then NEWAPI_DIR="$REPO_ROOT/../new-api"; fi
+if [ -z "${E2E_PORT:-}" ]; then E2E_PORT=3300; fi
+PORT="$E2E_PORT"
 DATA_DIR="$SCRIPT_DIR/../e2e-data"
 BIN="$DATA_DIR/new-api-server"
 PID_FILE="$DATA_DIR/server.pid"
 LOG="$DATA_DIR/server.log"
-E2E_USER="${E2E_USER:-gourd-e2e}"
-E2E_PASS="${E2E_PASS:-E2e-User-2026!}"
-E2E_ROOT_PASS="${E2E_ROOT_PASS:-E2e-Root-2026!}"
+if [ -z "${E2E_USER:-}" ]; then E2E_USER=gourd-e2e; fi
+if [ -z "${E2E_PASS:-}" ]; then E2E_PASS='E2e-User-2026!'; fi
+if [ -z "${E2E_ROOT_PASS:-}" ]; then E2E_ROOT_PASS='E2e-Root-2026!'; fi
 ORIGIN="http://127.0.0.1:$PORT"
 
 # POST/GET 并断言 envelope success=true，输出 data 的 JSON
@@ -56,7 +61,7 @@ build() {
     echo "==> 构建 new-api 前端（web/dist 缺失）"
     (cd "$NEWAPI_DIR/web" && bun install && bun run build)
   fi
-  echo "==> 构建 new-api（$NEWAPI_DIR）"
+  echo "==> 构建 new-api（${NEWAPI_DIR}）"
   (cd "$NEWAPI_DIR" && go build -o "$BIN" .)
 }
 
@@ -75,7 +80,7 @@ start() {
   build
   stop
   rm -f "$DATA_DIR"/e2e.db*
-  echo "==> 启动 new-api（SQLite，端口 $PORT）"
+  echo "==> 启动 new-api（SQLite，端口 ${PORT}）"
   PORT="$PORT" SQLITE_PATH="$DATA_DIR/e2e.db" SESSION_SECRET="gourd-e2e-local-session-secret" \
     nohup "$BIN" >"$LOG" 2>&1 &
   echo $! > "$PID_FILE"
@@ -101,7 +106,7 @@ seed() {
   root_token=$(api POST /api/user/login "" "{\"username\":\"root\",\"password\":\"$E2E_ROOT_PASS\"}" \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
 
-  echo "==> 播种：测试账号 $E2E_USER（已存在则跳过创建）"
+  echo "==> 播种：测试账号 ${E2E_USER}（已存在则跳过创建）"
   api POST /api/user/ "$root_token" \
     "{\"username\":\"$E2E_USER\",\"password\":\"$E2E_PASS\",\"role\":1}" >/dev/null 2>&1 || true
   local user_id
@@ -117,14 +122,14 @@ print(next(i["id"] for i in items if i["username"] == "'"$E2E_USER"'"))')
   api POST /api/channel/ "$root_token" \
     '{"mode":"single","channel":{"name":"gourd-e2e","type":1,"key":"sk-e2e-fake","base_url":"http://127.0.0.1:3399","models":"gpt-e2e,claude-e2e","group":"default","status":1}}' >/dev/null
 
-  echo "E2E 环境就绪：$ORIGIN，账号 $E2E_USER / $E2E_PASS"
+  echo "E2E 环境就绪：${ORIGIN}，账号 $E2E_USER / ${E2E_PASS}"
 }
 
 run() {
   start
   cd "$REPO_ROOT/src-tauri"
   echo "==> 运行 E2E（真实钥匙串 + 本地 new-api）"
-  GOURDCHAT_E2E_SERVER="$ORIGIN" GOURDCHAT_E2E_USER="$E2E_USER" GOURDCHAT_E2E_PASS="$E2E_PASS" \
+  GOURDCHAT_E2E_SERVER="$ORIGIN" GOURDCHAT_E2E_USER="$E2E_USER" GOURDCHAT_E2E_PASS="${E2E_PASS}" \
     GOURDCHAT_E2E_ROOT_PASS="$E2E_ROOT_PASS" cargo test e2e -- --ignored --test-threads=1
 }
 
