@@ -94,24 +94,23 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $ErrorActionPreference = "Stop"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # 原生 git 的 stderr 提示不应中断脚本；用显式退出码检查代替 ErrorActionPreference=Stop
+          $PSNativeCommandUseErrorActionPreference = $false
+          function GitOk { param([string[]]$GitArgs) & git @GitArgs; if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') 失败（退出码 $LASTEXITCODE）" } }
           $remote = "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY.git"
           $tmp = Join-Path $env:RUNNER_TEMP "pub"
           if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
           New-Item -ItemType Directory -Path $tmp | Out-Null
-          try {
-            git clone --depth 1 --branch windows-artifacts $remote $tmp
-          } catch {
-            git init $tmp 2>&1 | Out-Null
-            git -C $tmp remote add origin $remote
-            git -C $tmp checkout -b windows-artifacts 2>&1 | Out-Null
-          }
+          GitOk @("init", $tmp)
+          GitOk @("-C", $tmp, "remote", "add", "origin", $remote)
+          # 身份必须配置在 $tmp 仓库上（工作区仓库的 git config 对它无效）
+          GitOk @("-C", $tmp, "config", "user.name", "github-actions[bot]")
+          GitOk @("-C", $tmp, "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
+          GitOk @("-C", $tmp, "checkout", "-b", "windows-artifacts")
           Copy-Item "src-tauri/target/release/bundle/nsis/*" $tmp
           Get-ChildItem $tmp -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.Name } |
             Set-Content (Join-Path $tmp "SHA256SUMS.txt") -Encoding utf8
-          git -C $tmp add -A
-          git -C $tmp commit -m "CI: unsigned Windows artifacts for $env:GITHUB_SHA"
-          git -C $tmp push -f origin windows-artifacts
+          GitOk @("-C", $tmp, "add", "-A")
+          GitOk @("-C", $tmp, "commit", "-m", "CI: unsigned Windows artifacts for $env:GITHUB_SHA")
+          GitOk @("-C", $tmp, "push", "-f", "origin", "windows-artifacts")
           Write-Host "artifacts branch updated: $env:GITHUB_SHA"
