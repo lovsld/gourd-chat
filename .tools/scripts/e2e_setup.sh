@@ -81,7 +81,10 @@ start() {
   stop
   rm -f "$DATA_DIR"/e2e.db*
   echo "==> 启动 new-api（SQLite，端口 ${PORT}）"
+  # 本地测试实例关闭限流：E2E 全套在 1 秒内完成，会触发 Critical/Search/GlobalAPI
+  # 限流（429 空响应体，web_login 的 JSON 解析直接 EOF）。仅影响本脚本启动的实例。
   PORT="$PORT" SQLITE_PATH="$DATA_DIR/e2e.db" SESSION_SECRET="gourd-e2e-local-session-secret" \
+    CRITICAL_RATE_LIMIT_ENABLE=false SEARCH_RATE_LIMIT_ENABLE=false GLOBAL_API_RATE_LIMIT_ENABLE=false \
     nohup "$BIN" >"$LOG" 2>&1 &
   echo $! > "$PID_FILE"
   for i in $(seq 1 90); do
@@ -122,15 +125,46 @@ print(next(i["id"] for i in items if i["username"] == "'"$E2E_USER"'"))')
   api POST /api/channel/ "$root_token" \
     '{"mode":"single","channel":{"name":"gourd-e2e","type":1,"key":"sk-e2e-fake","base_url":"http://127.0.0.1:3399","models":"gpt-e2e,claude-e2e","group":"default","status":1}}' >/dev/null
 
+  echo "==> 播种：模型定价（ModelRatio 必须包含测试模型，否则中转报 400 has not been priced）"
+  api PUT /api/option/ "$root_token" \
+    '{"key":"ModelRatio","value":"{\"gpt-e2e\":1,\"claude-e2e\":1}"}' >/dev/null
+
   echo "E2E 环境就绪：${ORIGIN}，账号 $E2E_USER / ${E2E_PASS}"
+}
+
+# E2E 使用专用空密码测试钥匙串：登录钥匙串处于锁定状态时，非 GUI 会话（SSH、CI runner
+# 等）无权弹出解锁框，任何钥匙串写入都会报 "User interaction is not allowed"（本机实测，
+# 连 security add-generic-password 都失败）。测试钥匙串与真实凭据完全隔离（测试期间搜索
+# 列表只含它，杜绝 fallthrough 到锁定的登录钥匙串），跑完恢复原默认钥匙串与搜索列表并
+# 删除测试钥匙串。这是 GitHub Actions 在无头 macOS runner 上的同款做法。
+E2E_KEYCHAIN="$HOME/Library/Keychains/gourdchat-e2e.keychain"
+
+with_e2e_keychain() {
+  local prev_default prev_list rc=0
+  prev_default="$(security default-keychain -d user 2>/dev/null | tr -d '"' | xargs || true)"
+  prev_list="$(security list-keychains -d user 2>/dev/null | tr -d '"' | xargs || true)"
+  security create-keychain -p "" "$E2E_KEYCHAIN" >/dev/null 2>&1 || true
+  security list-keychains -s "$E2E_KEYCHAIN" >/dev/null 2>&1 || rc=$?
+  security default-keychain -s "$E2E_KEYCHAIN" >/dev/null 2>&1 || rc=$?
+  security unlock-keychain -p "" "$E2E_KEYCHAIN" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" = 0 ]; then
+    "$@" || rc=$?
+  fi
+  # 原列表为空格分隔路径（本机路径无空格，bash 3.2 下有意不加引号做分词）
+  if [ -n "$prev_list" ]; then security list-keychains -s $prev_list >/dev/null 2>&1 || true; fi
+  if [ -n "$prev_default" ]; then security default-keychain -s "$prev_default" >/dev/null 2>&1 || true; fi
+  security delete-keychain "$E2E_KEYCHAIN" >/dev/null 2>&1 || true
+  return $rc
 }
 
 run() {
   start
   cd "$REPO_ROOT/src-tauri"
-  echo "==> 运行 E2E（真实钥匙串 + 本地 new-api）"
-  GOURDCHAT_E2E_SERVER="$ORIGIN" GOURDCHAT_E2E_USER="$E2E_USER" GOURDCHAT_E2E_PASS="${E2E_PASS}" \
-    GOURDCHAT_E2E_ROOT_PASS="$E2E_ROOT_PASS" cargo test e2e -- --ignored --test-threads=1
+  echo "==> 运行 E2E（专用测试钥匙串 + 本地 new-api）"
+  with_e2e_keychain env \
+    GOURDCHAT_E2E_SERVER="$ORIGIN" GOURDCHAT_E2E_USER="$E2E_USER" GOURDCHAT_E2E_PASS="${E2E_PASS}" \
+    GOURDCHAT_E2E_ROOT_PASS="$E2E_ROOT_PASS" \
+    cargo test e2e -- --ignored --test-threads=1
 }
 
 case "${1:-start}" in

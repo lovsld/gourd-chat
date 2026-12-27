@@ -61,7 +61,7 @@
 - Windows：`windows-native-keyring-store`（Credential Manager）；macOS：`apple-native-keyring-store`（Keychain）——`secrets.rs:11-17` 平台分支，**同一套代码路径，两平台行为一致**（keyring-core 抽象）。
 - 已验证（代码审计 + 单测）：Token 不写普通 JSON 配置（store 只有 server_origin/device_id）；不进 URL（verifier 断言）；前端零凭据（27 个源文件审计无 console.*、无 cookie/storage 凭据）；CSP `connect-src ipc:` 前端无法外发；更新后旧值被替换（save 覆盖 + 轮换单测）；**退出清理已修复**（§1.1）。
 - 钥匙串写入失败：mock 注入错误单测通过（§1.3）。**真实平台钥匙串写入失败路径**（如 Credential Manager 被组策略禁用）无法在本机构造，标记未验证。
-- **真实 Keychain 写入：被外部条件阻塞**——本会话执行上下文中 macOS 返回 `Platform failure: User interaction is not allowed.`（errSecInteractionNotAllowed，详见 §6）。默认钥匙串为 login.keychain-db；未发现遗留 gourdchat 条目（dump 计数 0，仅元数据检查，未读取任何凭据值）。
+- **真实 Keychain 写入：已验证（经专用测试钥匙串）**——最初本会话与用户终端均报 `Platform failure: User interaction is not allowed.`（errSecInteractionNotAllowed）：本机登录钥匙串处于锁定状态，非 GUI 会话无权弹解锁框（实测连 `security add-generic-password` 都失败，rc=36）。E2E 改用专用空密码测试钥匙串（与真实凭据完全隔离，GitHub Actions headless runner 同款做法）后 6/6 全过（§6）。正常应用使用需在 GUI 会话解锁登录钥匙串一次。
 
 ## 4. Token 生命周期（任务 §3 清单）
 
@@ -97,29 +97,30 @@
 
 ## 6. E2E 实测结果（真实执行）
 
-环境：本地 new-api（gourdchat-desktop-auth 分支，含 web/dist）+ SQLite + 播种账号/渠道，`.tools/scripts/e2e_setup.sh run`。
+环境：本地 new-api（gourdchat-desktop-auth 分支，含 web/dist）+ SQLite + 播种账号/渠道/定价，`.tools/scripts/e2e_setup.sh run`。
+
+**最终结果：6 passed / 0 failed（2026-12-27；用户终端复跑印证了钥匙串阻塞的机器级根因后，经三项修复全绿）**
 
 | 测试 | 结果 |
 |---|---|
 | `e2e_browser_login_cancelled` | **通过**——网页登录→authorize 接口→loopback 回调→取消 302 全链路对真实补丁服务器验证 |
+| `e2e_browser_login_full_flow` | **通过**——授权码兑换、一次性烧码、网页会话列表可见 desktop 会话（UA 前缀）、临期自动刷新且轮换刷新令牌写回钥匙串、6 并发只刷新一次、重启静默恢复、网页吊销→Unauthenticated 且钥匙串清空、登出清空 |
+| `e2e_relay_token_and_models` | **通过**——首次 prepare 建令牌、清钥匙串后按名复用不新建、网页改分组后准备时改回 TOKEN_GROUP、模型列表含 gpt-e2e/claude-e2e 并写 DB 缓存、令牌被删后自动重建 |
+| `e2e_chat_stream_cancel_and_quota` | **通过**——多轮历史完整传上游、reasoning/usage 事件、停止生成保留已收内容且 <5s、额度 0→QuotaInsufficient、不存在模型→BadRequest |
+| `e2e_chat_persisted` | **通过**——SQLite 持久化、Started 标题变更、重新生成、stopped 部分内容入库、错误入库、8 条消息状态序列、parts/usage/model_id 断言 |
 | `e2e_unpatched_server_is_reported` | 通过（未设 GOURDCHAT_E2E_UNPATCHED 时按设计早退；未对生产服务器做此探测） |
-| `e2e_browser_login_full_flow` | **被外部条件阻塞**：`secrets::init_store()` 后写钥匙串即失败 `Keyring("系统钥匙串访问失败：Platform failure: User interaction is not allowed.")`（errSecInteractionNotAllowed） |
-| `e2e_relay_token_and_models` | 同上阻塞 |
-| `e2e_chat_stream_cancel_and_quota` / `e2e_chat_persisted` | 同上阻塞 |
 
-**阻塞定性**：macOS 在当前命令执行上下文（无交互 GUI 安全会话/沙箱）下拒绝需要用户交互的钥匙串访问。这不是客户端代码缺陷——同一测试设计在用户自己的终端会话或 Tauri 应用内运行时无此限制。**不将阻塞项计为通过。**
-
-解除阻塞的可行路径（需用户选择/执行）：
-1. **用户已选择**：在自己的终端会话直接运行 `cd gourd-chat && .tools/scripts/e2e_setup.sh run`（GUI 会话内钥匙串可正常写入；测试自清理钥匙串条目），结果回填本报告。
-2. 授权本会话以非沙箱方式重跑 E2E（需要用户批准权限提升）。
-3. 创建专用空白 E2E 钥匙串并临时设为默认（涉及用户钥匙串配置变更，需用户明确授权，本会话未擅自执行）。
+**执行中遇到的三个阻塞与修复（全部固化进 e2e_setup.sh，可一键复现）**：
+1. **bash 3.2 变量名 bug**：`$VAR` 紧邻全角标点时 bash 3.2 把 UTF-8 字节并入变量名 → `NEWAPI_DIR?: unbound variable`（用户终端复现；此前本机验证漏检，因 `env bash` 解析到 Homebrew bash 5.3）。修复：4 处引用改 `${VAR}`，环境变量默认值改 `if [ -z "${VAR:-}" ]` 形式，`BASH_SOURCE`→`$0`。
+2. **登录钥匙串锁定**：非 GUI 会话（本执行上下文、用户 SSH 终端）无权弹解锁框 → 4 个写钥匙串测试全部 errSecInteractionNotAllowed。修复：E2E 使用专用空密码测试钥匙串——create → 设为默认 → 搜索列表临时只含它（杜绝 fallthrough 到锁定的登录钥匙串）→ unlock → 跑测试 → 恢复原默认/搜索列表 → 删除测试钥匙串。与真实凭据零接触。
+3. **限流与模型定价**：全套 E2E 在 <1s 内完成，触发 Critical/Search/GlobalAPI 限流（429 空响应体 → web_login JSON 解析 EOF）；解除限流后中转报 `Model gpt-e2e has not been priced by the administrator`（new-api 计费前置条件）。修复：本地测试实例以 `CRITICAL_RATE_LIMIT_ENABLE=false SEARCH_RATE_LIMIT_ENABLE=false GLOBAL_API_RATE_LIMIT_ENABLE=false` 启动；seed 增加 `PUT /api/option/` 写入 `ModelRatio={"gpt-e2e":1,"claude-e2e":1}`。
 
 ## 7. 单元/集成测试汇总（真实执行）
 
 | 命令 | 结果 |
 |---|---|
-| `cargo test --lib` | **33 passed, 0 failed, 6 ignored**（基线 24 + 新增 9；ignored 为需真实环境的 E2E） |
-| `cargo fmt --check`（max-width 120，仓库既有风格） | 0 diffs |
+| `cargo test --lib` | **35 passed, 0 failed, 6 ignored**（基线 24 + 会话生命周期 9 + 日志脱敏 2；ignored 为 E2E，已另行实测 6/6 全过，见 §6） |
+| ~~`cargo fmt --check`（max-width 120）~~ | **更正：该验证无效**——稳定版 rustfmt 不支持 `--max-width` CLI 参数（"Unrecognized option"曾被脚本的 2>/dev/null 掩盖）。用 `--config-path` 实测：仓库存量代码在 100–130 列任何宽度下均不合规（302–437 diff hunks），CI 不设 fmt 门禁（详见 PRODUCTIZATION_REPORT §9 更正） |
 | `cargo clippy --lib` | 无警告 |
 | `pnpm build`（tsc + vite） | 通过（基线报告） |
 
@@ -128,12 +129,12 @@
 | 标准 | 状态 |
 |---|---|
 | Windows 和 macOS 认证逻辑一致 | **已验证（代码层）**：平台差异仅在 secrets.rs 的 store 选择（keyring-core 同一抽象），会话/刷新/清理逻辑平台无关；两平台各挂接官方凭据后端 |
-| 两个平台都有可重复的自动化测试 | **部分完成**：平台无关的会话生命周期测试 9 个可重复（本机关闭钥匙串依赖全过）；**真实平台钥匙串 E2E 在本执行上下文被阻塞**（§6），提供了用户可一键复现的脚本与三条解除路径；Windows 平台测试需 Windows 环境（Task 05 CI 承载） |
-| 不宣称平台认证已完成 | 遵守：§6 明确标记阻塞，未计为通过 |
+| 两个平台都有可重复的自动化测试 | **macOS 已完备**：35 个单元测试 + 6/6 E2E（专用测试钥匙串 + 本地 new-api，`.tools/scripts/e2e_setup.sh run` 一键可重复）；**Windows**：CI 实测构建通过（lovsld/gourd-chat run 51976430143，未签名 artifact 8MB），真机验收通道已就绪（VMPal agent control 实测可用），待 artifact 入 VM 后执行（§9.2） |
+| 不宣称平台认证已完成 | 遵守：§6 全部结果有真实命令输出；Windows 真机安装/卸载验收未执行前不计为完成 |
 
 ## 9. 遗留事项
 
-1. 真实平台钥匙串 E2E（§6 三选一，等用户决定）。
-2. Windows Credential Manager 写入失败路径：无 Windows 环境，未验证（Task 05 CI 后补真机验收）。
+1. ~~真实平台钥匙串 E2E~~ **已完成**（§6：6/6 通过，专用测试钥匙串方案，不触碰用户真实凭据）。附带发现：用户登录钥匙串当前处于锁定状态——E2E 不受影响，但**正常使用 GourdChat 应用前请在 GUI 会话解锁一次**（Keychain Access，或终端 `security unlock-keychain ~/Library/Keychains/login.keychain-db` 输入登录密码——密码只应经你手，不经本会话）。
+2. Windows Credential Manager 写入路径：验收通道已就绪（VMPal agent control：exec/屏幕树/Z:\Agent 文件传输均实测可用），待 NSIS artifact 进入 VM 后按 WINDOWS_RELEASE_REPORT §5 清单执行。artifact 下载需 GitHub 登录（公开仓库的 Actions 产物同样要求认证，匿名 API 实测 401）——需用户浏览器下载一次，或授权其他分发渠道。
 3. `e2e_unpatched_server_is_reported` 需要一台未打补丁的服务器；可用 main 分支构建一个本地实例复现（未执行，属低价值路径——客户端 404 降级逻辑已有单测覆盖 URL 构造，降级分支本身在 exchange_code 中）。
 4. S1（sk- 令牌与登录会话的服务端绑定/级联撤销）仍为服务端设计决策项，见 SERVER_AUTH_REPORT §6.1；客户端侧的本地清理闭环已在本任务完成。
