@@ -86,3 +86,32 @@ jobs:
           name: gourdchat-windows-unsigned-${{ github.sha }}
           path: src-tauri/target/release/bundle/nsis/*
           if-no-files-found: error
+      # Actions artifact 下载需要 GitHub 登录（公开仓库的产物 API 匿名访问 401，实测）。
+      # 为让真机验收链路可自动化：把产物推送到专用孤儿分支 windows-artifacts（force-push
+      # 只保留最新一次，不触碰 master 历史）。维护者随时可删除该分支或改回仅 artifact。
+      - name: 推送产物到 windows-artifacts 分支
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          $remote = "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY.git"
+          $tmp = Join-Path $env:RUNNER_TEMP "pub"
+          if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+          New-Item -ItemType Directory -Path $tmp | Out-Null
+          try {
+            git clone --depth 1 --branch windows-artifacts $remote $tmp
+          } catch {
+            git init $tmp 2>&1 | Out-Null
+            git -C $tmp remote add origin $remote
+            git -C $tmp checkout -b windows-artifacts 2>&1 | Out-Null
+          }
+          Copy-Item "src-tauri/target/release/bundle/nsis/*" $tmp
+          Get-ChildItem $tmp -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.Name } |
+            Set-Content (Join-Path $tmp "SHA256SUMS.txt") -Encoding utf8
+          git -C $tmp add -A
+          git -C $tmp commit -m "CI: unsigned Windows artifacts for $env:GITHUB_SHA"
+          git -C $tmp push -f origin windows-artifacts
+          Write-Host "artifacts branch updated: $env:GITHUB_SHA"
