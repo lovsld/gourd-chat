@@ -56,6 +56,8 @@ jobs:
     name: Tauri Windows NSIS 构建（未签名）
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
+    permissions:
+      contents: write # 推送产物到 windows-artifacts 分支（见下方步骤说明）
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
